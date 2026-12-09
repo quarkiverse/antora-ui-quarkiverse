@@ -18,10 +18,13 @@ jobs:
         node-version: [18.16.0]
     steps:
       - name: Clone the repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          # Full history and tags are needed to work out the next version below.
+          fetch-depth: 0
 
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
 
@@ -46,7 +49,7 @@ jobs:
 
       - name: Publishing directory for PR preview
         if: "github.event_name == 'pull_request'"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: site
           path: ./public
@@ -54,12 +57,42 @@ jobs:
 
       - name: Bump version and push tag
         id: tag
-        uses: anothrNick/github-tag-action@1.71.0
         # Only try and deploy on merged code
         if: "github.repository == 'quarkiverse/antora-ui-quarkiverse' && github.ref_name == 'main' && (github.event_name == 'push' || github.event_name == 'schedule')"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WITH_V: true
+        run: |
+          set -euo pipefail
+
+          git fetch --tags --force --quiet
+
+          # Highest existing vX.Y.Z tag in the repo; start from v0.0.0 if there are none.
+          latest="$(git for-each-ref --sort=-v:refname --format='%(refname:lstrip=2)' refs/tags \
+                    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+          latest="${latest:-v0.0.0}"
+
+          latest_commit="$(git rev-list -n 1 "$latest" 2>/dev/null || true)"
+          if [ "$latest_commit" = "$(git rev-parse HEAD)" ]; then
+            echo "::notice::HEAD is already tagged $latest - nothing to release."
+            exit 0
+          fi
+
+          # Bump level from commit messages since the last tag. Default is minor,
+          # overridable with #major / #minor / #patch / #none, same as before.
+          log="$(git log "${latest_commit:+$latest_commit..}HEAD" --format=%B)"
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$log" in
+            *'#major'*) major=$((major + 1)); minor=0; patch=0 ;;
+            *'#minor'*) minor=$((minor + 1)); patch=0 ;;
+            *'#patch'*) patch=$((patch + 1)) ;;
+            *'#none'*)  echo "::notice::#none found - skipping release."; exit 0 ;;
+            *)          minor=$((minor + 1)); patch=0 ;;
+          esac
+
+          new_tag="v${major}.${minor}.${patch}"
+          echo "Bumping ${latest} -> ${new_tag}"
+
+          git tag "$new_tag"
+          git push origin "refs/tags/${new_tag}"
+          echo "new_tag=${new_tag}" >> "$GITHUB_OUTPUT"
 
       - name: Publish bundle
         uses: ncipollo/release-action@v1
