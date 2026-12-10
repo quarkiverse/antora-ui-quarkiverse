@@ -95,12 +95,13 @@ jobs:
           echo "new_tag=${new_tag}" >> "$GITHUB_OUTPUT"
 
       - name: Publish bundle
-        uses: ncipollo/release-action@v1
         # Only try and deploy on merged code, ie if we just made a tag
         if: "steps.tag.outputs.new_tag"
-        with:
-          artifacts: "./build/ui-bundle.zip"
-          omitBody: true
-          generateReleaseNotes: true
-          makeLatest: true
-          tag: "${{ steps.tag.outputs.new_tag }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.new_tag }}
+        run: |
+          set -euo pipefail
+          # Title defaults to the tag and --generate-notes supplies the body,
+          # matching what the previous action produced.
+          gh release create "$TAG" ./build/ui-bundle.zip --generate-notes --latest
